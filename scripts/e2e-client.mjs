@@ -1239,6 +1239,90 @@ check('importing a non-JSON file is refused without touching the draft', async (
   assert.equal(checkRows(after.tree).map((row) => `${row.name}:${row.checked}`).join(','), before, 'the draft must be untouched')
 })
 
+check('discard restores the host rules and clears the dirty flag', async () => {
+  const view = renderPanel()
+  // Make a real edit first, through the section's own handler.
+  const before = checkRows(view.tree)
+  const target = before.find((row) => row.checked === false)
+  assert.ok(target !== undefined, 'the fixture must contain an unticked row to tick')
+  toggleRow(view.tree, target.name, true)
+  const edited = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.ok(buttonByText(edited.tree, /discard|放弃/i) !== undefined, 'a dirty draft must offer a discard')
+
+  await buttonByText(edited.tree, /discard|放弃/i).props.onClick()
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  // The row must be back to what the host reports, and the dirty badge gone.
+  const restored = checkRows(after.tree).find((row) => row.name === target.name)
+  assert.equal(restored.checked, target.checked, 'discard must restore the host value, not just stop tracking')
+  assert.equal(buttonByText(after.tree, /discard|放弃/i), undefined, 'a clean draft must not offer a discard')
+  // The write path must still see a clean draft, otherwise the restore was cosmetic.
+  assert.equal(saveButton(after.tree).props.disabled, true, 'a discarded draft must not be savable')
+})
+
+check('discard would leave nothing to save because the host is unchanged', async () => {
+  // A discard must not write anything: the guard is that the controller is never
+  // asked to mutate. A restore implemented as "save the stored value back" would
+  // pass the value check above while still churning the config file.
+  const view = renderPanel()
+  toggleRow(view.tree, checkRows(view.tree).find((row) => row.checked === false).name, true)
+  const edited = renderPanel(CATALOG, view.hooks, view.controller)
+  view.controller.ops = null
+  await buttonByText(edited.tree, /discard|放弃/i).props.onClick()
+  assert.equal(view.controller.ops, null, 'discard must never touch the settings service')
+})
+
+check('after a discard the draft tracks the host again', async () => {
+  // The subtle half of discard: clearing `touched`. That flag is what stops the
+  // `storedKey` effect from overwriting an edited draft. If a discard restores
+  // the VALUES but leaves the flag set, the panel looks right until the host
+  // reports different rules — then it silently refuses to follow them, and the
+  // user edits a stale picture.
+  //
+  // `catalog` is a `useState` initial value, so swapping the prop does nothing on
+  // a re-render: the fresh rules have to arrive through the panel's OWN fetch
+  // path, as they do in production.
+  let stage = 'stored'
+  const rules = (deny) => ({
+    ok: true,
+    ...CATALOG,
+    stored: { cherry: { tools: { deny, denyPrefix: [] }, skills: { denyNames: [], denyProviders: [], denySources: [] } } },
+  })
+  fetchImpl = async () => response(rules(['terminal_open', 'terminal_list']))
+  let view
+  let settled
+  try {
+    const first = renderPanel(undefined, undefined, undefined, true)
+    const settle = async (v) => {
+      for (let turn = 0; turn < 20; turn += 1) { await Promise.resolve() }
+      return v
+    }
+    await settle()
+    view = renderPanel(undefined, first.hooks, first.controller, true)
+    await settle()
+
+    // Edit, then discard — from here the draft must track the host again.
+    toggleRow(view.tree, checkRows(view.tree).find((row) => row.checked === false).name, true)
+    const edited = renderPanel(undefined, view.hooks, view.controller, true)
+    assert.ok(buttonByText(edited.tree, /discard|放弃/i) !== undefined, 'a dirty draft must offer a discard')
+    await buttonByText(edited.tree, /discard|放弃/i).props.onClick()
+
+    // The host now reports NO rules, and the panel is told to re-read.
+    stage = 'empty'
+    fetchImpl = async () => response(rules([]))
+    const reload = buttonByText(edited.tree, /reload|重新读取|重读/i)
+    assert.ok(reload !== undefined, 'the reload control must exist when the panel owns the inventory')
+    await reload.props.onClick()
+    await settle()
+    settled = renderPanel(undefined, edited.hooks, view.controller, true)
+    await settle()
+    settled = renderPanel(undefined, settled.hooks, view.controller, true)
+  } finally {
+    fetchImpl = undefined
+  }
+  const ticked = checkRows(settled.tree).filter((row) => row.checked === true)
+  assert.equal(ticked.length, 0, `after a discard the draft must follow the host (stage=${stage}, still ticked: ${ticked.map((r) => r.name).join(',')})`)
+})
+
 /* ── 5. Declaration chain the host scan reads ───────────────────────────── */
 
 check('package.json declares dsh.client.platform web', () => {
