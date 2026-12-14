@@ -372,6 +372,17 @@ const sectionsOf = (tree) => flatten(tree).filter((n) => Array.isArray(n.props?.
 const checkRows = (tree) => sectionsOf(tree).flatMap((s) => s.props.rows)
 const saveButton = (tree) => flatten(tree).filter((n) => n.type === 'button')
   .find((n) => /save|保存/i.test(String(n.children.flat().join(''))))
+/** The status line the panel reports load, save and transfer outcomes in. */
+const statusText = (tree) => flatten(tree)
+  .filter((n) => n.props?.role === 'status')
+  .map((n) => String(n.children.flat().join('')))
+  .join(' ')
+/** A button whose display text matches, by display name. */
+const buttonByText = (tree, re) => flatten(tree).filter((n) => n.type === 'button')
+  .find((n) => re.test(String(n.children.flat().join(''))))
+const exportButton = (tree) => buttonByText(tree, /export|导出/i)
+const importButton = (tree) => buttonByText(tree, /import|导入/i)
+const filePicker = (tree) => flatten(tree).find((n) => n.type === 'input' && n.props?.type === 'file')
 /** Toggle one row through the section's own handler, by DISPLAY name. */
 function toggleRow(tree, name, on) {
   for (const section of sectionsOf(tree)) {
@@ -1080,6 +1091,111 @@ check('the skills footnote appears only when the host serves the enabled field',
   // would describe a filter that is not running, so it must NOT appear.
   const oldTexts = collectText(renderPanel(CATALOG).tree)
   assert.doesNotMatch(oldTexts, /skillsNote/, 'an old host got a claim about filtering it never does')
+})
+
+/* ── 4b. Config export / import ─────────────────────────────────────────── */
+
+check('export writes the configured rules as a reusable config document', async () => {
+  const view = renderPanel()
+  const button = exportButton(view.tree)
+  assert.ok(button !== undefined, 'no export button rendered')
+  assert.equal(button.props.disabled, false, 'export must be available once the inventory is read')
+  await button.props.onClick()
+  const text = statusText(renderPanel(CATALOG, view.hooks, view.controller).tree)
+  assert.match(text, /exported/, 'a successful export must be reported')
+  const doc = JSON.parse(text.slice(text.indexOf('{')))
+  assert.equal(doc.defaults, false, 'an export must pin defaults:false like a save')
+  assert.deepEqual(Object.keys(doc.presets), ['cherry'])
+  assert.deepEqual(doc.presets.cherry.tools.deny, ['terminal_list', 'terminal_open'])
+  assert.deepEqual(doc.presets.cherry.tools.denyPrefix, ['mcp__github__'])
+  assert.deepEqual(doc.presets.cherry.skills.denySources, ['bundled'])
+})
+
+check('a valid import stages the draft and writes nothing by itself', async () => {
+  const view = renderPanel()
+  const picker = filePicker(view.tree)
+  assert.ok(picker !== undefined, 'no file picker rendered')
+  const doc = {
+    defaults: false,
+    presets: {
+      cherry: { tools: { deny: ['weather'], denyPrefix: [] }, skills: { denyNames: [], denyProviders: [], denySources: [] } },
+      ptc: { tools: { deny: ['video_search'], denyPrefix: [] }, skills: { denyNames: [], denyProviders: [], denySources: [] } },
+    },
+  }
+  await picker.props.onChange({ target: { files: [{ text: async () => JSON.stringify(doc) }], value: '' } })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.match(statusText(after.tree), /importStaged/, 'a valid import must report that it was staged')
+  const rows = checkRows(after.tree)
+  assert.ok(rows.some((row) => row.name === 'weather' && row.checked === true), 'the imported cherry rule did not reach the draft')
+  assert.equal(view.controller.ops, null, 'an import must not write the config by itself')
+})
+
+check('a malformed import is rejected and leaves the draft untouched', async () => {
+  const view = renderPanel()
+  const before = checkRows(view.tree).map((row) => `${row.name}:${row.checked}`).join(',')
+  const bad = {
+    defaults: false,
+    presets: { cherry: { tools: { deny: ['ok_tool', 42], denyPrefix: [] }, skills: { denyNames: [], denyProviders: [], denySources: [] } } },
+  }
+  await filePicker(view.tree).props.onChange({ target: { files: [{ text: async () => JSON.stringify(bad) }], value: '' } })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.match(statusText(after.tree), /importInvalid/, 'a malformed import must be reported, not silently truncated')
+  assert.equal(checkRows(after.tree).map((row) => `${row.name}:${row.checked}`).join(','), before, 'a rejected import must not change the draft')
+})
+
+check('an import materialises every list, so an absent key is not "leave it alone"', async () => {
+  const view = renderPanel()
+  const doc = { presets: { cherry: { skills: { denyNames: ['code'] } } } }
+  await filePicker(view.tree).props.onChange({ target: { files: [{ text: async () => JSON.stringify(doc) }], value: '' } })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  await saveButton(after.tree).props.onClick()
+  const presets = presetsOf(view.controller)
+  // Compare through this realm: the panel runs in a vm context, so its arrays
+  // carry another realm's prototype and `deepEqual` refuses them as unequal
+  // even when the contents match.
+  assert.equal([...presets.cherry.skills.denyNames].join(','), 'code')
+  // The format contract, locked so it cannot drift silently: a list the file
+  // does not mention becomes an EXPLICIT empty list, not "the baseline still
+  // applies". That is right for panel exports (every list is always present)
+  // and wrong for a hand-written patch fragment, which is why import reads
+  // panel exports and the README says so.
+  assert.equal([...presets.cherry.tools.deny].join(','), '', 'an omitted tools list must materialise as an explicit empty list')
+})
+
+check('export falls back to the status line when the browser cannot download', async () => {
+  // Locks the USER-VISIBLE contract, not the guard's internals: a click in a
+  // realm with no `document`/`Blob`/`URL` must still report the export and put
+  // the artifact somewhere instead of dying silently. The guard's own form is
+  // locked separately below, because `exportConfig`'s try/catch makes this
+  // check pass either way.
+  const view = renderPanel()
+  let threw = null
+  try {
+    await exportButton(view.tree).props.onClick()
+  } catch (error) {
+    threw = error
+  }
+  assert.equal(threw, null, `export threw instead of falling back: ${threw}`)
+  const text = statusText(renderPanel(CATALOG, view.hooks, view.controller).tree)
+  assert.match(text, /exported/, 'the fallback path must still report the export')
+  assert.match(text, /\{/, 'the artifact must reach the status line when no download happened')
+})
+
+check('the download guard itself survives a realm without URL', () => {
+  // Measured, not assumed: in a realm where `URL` was never declared,
+  // `typeof URL?.createObjectURL` THROWS ReferenceError — optional chaining
+  // does not protect an undeclared identifier. `typeof URL === 'undefined'`
+  // returns cleanly. This pins the guard's form so a future "simplification"
+  // back to optional chaining is caught, which the user-visible check above
+  // cannot do.
+  const probe = vm.createContext({})
+  assert.equal(vm.runInContext('typeof URL', probe), 'undefined', 'the probe realm must lack URL')
+  assert.throws(
+    () => vm.runInContext("typeof URL?.createObjectURL !== 'function'", probe),
+    /ReferenceError/,
+    'the premise changed: optional chaining no longer throws here',
+  )
+  assert.equal(vm.runInContext("typeof URL === 'undefined'", probe), true)
 })
 
 /* ── 5. Declaration chain the host scan reads ───────────────────────────── */

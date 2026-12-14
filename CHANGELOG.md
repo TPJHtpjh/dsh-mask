@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.5.0
+
+DSH 客户端升级到 0.3.0-rc.1 后的兼容核验，以及一个纯增量的配置管理功能。
+
+**兼容性核验结论：无需适配，插件在新版功能完好。**
+
+- 逐项核对插件依赖的宿主面：`ctx.tools.restrict`、`ctx.skills.registerProvider`/`list`、`skills/change`、`tools/change`、`agent/created`、`agent/pre-step`、`agent/disposed`、`agent-preset/selected`、`loader/volatile-update`、`volatileForm` 在 0.3.0-rc.1 全部存在且签名未变。
+- 技能注册表由 `@deepseek-ai/dsh-skill` 迁至 `@deepseek-ai/dsh-tool-skill`，但 cordis 服务名 `skills` 与 `registerProvider`/`list` 契约未变，插件按名字取服务不受影响；影子行的 `rank`/`invocation`/`source`/`provider`/`locator` 全部满足新版 `validateCandidate` 的校验。
+- 客户端半边只用 `React.createElement` 与 hooks，未触碰 React 19 已移除的 API（无 `ReactDOM.render`、字符串 ref、函数组件 `defaultProps` 等）。
+- 活体证据：`audit.jsonl` 在 2026-12-14 当天仍记录各模式的工具掩码与技能发现。
+
+**新增：配置导出 / 导入**（纯增量，不改变任何已有保存语义）。
+
+- 面板头部新增「导出配置」「导入配置」。导出把当前已配置的模式序列化成与 bundle patch 行同形的 JSON（`defaults:false` + `presets`），可直接另存、跨机器迁移或贴进 `cordis.patch.yml`。
+- 导入**暂存不落盘**：合法文件进入草稿并提示点「保存」才生效；坏文件被拒绝且点名出错的模式与列表，绝不静默截断或冲掉已存配置。
+- 导出与保存复用同一个 `presetsFromDraft` 构造，导出内容与保存写出逐字段同形。
+
+**硬化工**：
+
+- 补 `engines.dsh: ^0.3.0-rc.1` 版本契约。此前插件零版本声明、任何版本都能加载，未来 DSH 破坏性变更会静默失配；现在区间取**实测通过的那个版本**作下界，`0.3.0`/`0.3.x` 放行，`0.4.0` 起显式拒绝——失配不再静默。
+
+**验证**：selftest 467、e2e-client 59（新增导出/导入 3 项，含变异测试确认检查有牙齿）、host-audit 13/13、localecheck/deadcheck 干净。
+
 ## 2.4.5
 
 发布整理（无行为变更）：

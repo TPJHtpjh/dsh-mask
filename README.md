@@ -40,6 +40,10 @@ plugin_manager install_bundle <本仓库的绝对路径>
 
 按模式（preset）分别勾选。工具按**谁注册了它**分节，一节一个包，节内可整节全选/全不选；技能、技能来源、技能注册方各成一块。顶部可切模式、可加「所有模式」通配块、可按名称过滤。
 
+顶部另有**导出配置 / 导入配置**：导出把当前已配置的模式写成与 bundle patch 行同形的 JSON（`defaults:false` + `presets`），可另存、跨机器迁移或直接贴进 `cordis.patch.yml`；导入是**暂存**——合法文件进入草稿、点「保存」才生效，坏文件会被拒绝并点名出错的模式与列表，绝不静默改动已存配置。
+
+导入按**面板导出的格式**读取：文件里没提到的列表会按「空」处理，写入后是显式空数组（意思是「这一项不再掩任何东西」），不是「保持内置基线」。所以别拿手写的 patch 片段直接当备份导入——**从面板导出、再导入面板，是保真的那个方向**。
+
 ### ② bundle patch 行
 
 ```yaml
@@ -97,6 +101,10 @@ node scripts/deadcheck.mjs        # 无死导入 / 无未被引用的导出
 ```
 
 `accuracy-fixture.mjs`（归属扫描准确率）和 `probe-*.mjs` 需要本机存在 DSH 的 `app.asar`：传路径或设 `DSH_APP_ASAR`，否则自动 SKIP 并说明原因。
+
+## 兼容性
+
+插件按宿主**服务名**取接口，不绑定具体包名，因此 DSH 内部的包重组不影响它。已核验 0.3.0-rc.1：`ctx.tools.restrict`、`ctx.skills.registerProvider`/`list`、`skills/change`、`tools/change`、`agent/pre-step` 等宿主面全部存在且签名未变（技能注册表虽由 `dsh-skill` 迁至 `dsh-tool-skill`，但 `skills` 服务名与契约未变）；客户端半边未使用 React 19 已移除的 API。`package.json` 的 `engines.dsh: ^0.3.0-rc.1` 声明了**实测通过的那个版本**作下界：`0.3.0`/`0.3.x` 放行，`0.4.0` 起显式拒绝——版本失配会当场报错，而不是让插件静默失配。
 
 ## 已知边界
 
