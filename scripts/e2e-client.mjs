@@ -1198,6 +1198,47 @@ check('the download guard itself survives a realm without URL', () => {
   assert.equal(vm.runInContext("typeof URL === 'undefined'", probe), true)
 })
 
+check('importing a foreign JSON is refused and never empties the draft', async () => {
+  // The regression this locks: any JSON used to be accepted, returning an empty
+  // draft. The panel then said "imported 0 modes", the checklist went blank, and
+  // the next export wrote an empty backup. The draft must not move at all.
+  const view = renderPanel()
+  const before = checkRows(view.tree).map((row) => `${row.name}:${row.checked}`).join(',')
+  await filePicker(view.tree).props.onChange({
+    target: { files: [{ text: async () => JSON.stringify({ hello: 'world' }) }], value: '' },
+  })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.match(statusText(after.tree), /importInvalid/, 'a foreign JSON must be refused')
+  assert.doesNotMatch(statusText(after.tree), /importStaged/, 'and it must never report a successful import')
+  assert.equal(checkRows(after.tree).map((row) => `${row.name}:${row.checked}`).join(','), before, 'a refused import must leave the checklist untouched')
+})
+
+check('importing an empty config is refused instead of clearing every rule', async () => {
+  // A well-formed export that lists no modes is indistinguishable from a
+  // mistake, and the panel has no undo.
+  const view = renderPanel()
+  const before = checkRows(view.tree).map((row) => `${row.name}:${row.checked}`).join(',')
+  await filePicker(view.tree).props.onChange({
+    target: { files: [{ text: async () => JSON.stringify({ defaults: false, presets: {} }) }], value: '' },
+  })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.match(statusText(after.tree), /importInvalid/, 'an empty export must be refused')
+  assert.doesNotMatch(statusText(after.tree), /importStaged/, 'and it must never report a successful import')
+  assert.equal(checkRows(after.tree).map((row) => `${row.name}:${row.checked}`).join(','), before, 'the checklist must survive an empty import')
+})
+
+check('importing a non-JSON file is refused without touching the draft', async () => {
+  const view = renderPanel()
+  const before = checkRows(view.tree).map((row) => `${row.name}:${row.checked}`).join(',')
+  await filePicker(view.tree).props.onChange({
+    target: { files: [{ text: async () => 'this is not json at all' }], value: '' },
+  })
+  const after = renderPanel(CATALOG, view.hooks, view.controller)
+  assert.match(statusText(after.tree), /importInvalid/, 'a non-JSON file must be refused')
+  assert.doesNotMatch(statusText(after.tree), /importStaged/, 'and it must never report a successful import')
+  assert.equal(checkRows(after.tree).map((row) => `${row.name}:${row.checked}`).join(','), before, 'the draft must be untouched')
+})
+
 /* ── 5. Declaration chain the host scan reads ───────────────────────────── */
 
 check('package.json declares dsh.client.platform web', () => {
